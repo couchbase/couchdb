@@ -610,7 +610,7 @@ load_changes(Owner, Updater, Group, MapQueue, ActiveParts, PassiveParts,
                 % If there is a rollback needed, don't store any new documents
                 % in the index, but just check for a rollback of another
                 % partition (i.e. a request with start seq == end seq)
-                ChangesWrapper = fun(_, _) -> ok end,
+                ChangesWrapper = fun(_, Acc) -> Acc end,
                 Result = couch_dcp_client:enum_docs_since(
                     DcpPid, PartId, PartVersions, Since, Since, Flags2,
                     ChangesWrapper, {0, -1}, AddStreamFun),
@@ -619,7 +619,12 @@ load_changes(Owner, Updater, Group, MapQueue, ActiveParts, PassiveParts,
                     AccRollbacks2 = AccRollbacks;
                 {rollback, RollbackSeq} ->
                     AccRollbacks2 = ordsets:add_element(
-                        {PartId, RollbackSeq}, AccRollbacks)
+                        {PartId, RollbackSeq}, AccRollbacks);
+                {error, _} = Error ->
+                    ?LOG_ERROR("set view `~s`, ~s (~s) group `~s` error"
+                        " while checking partition ~p for a rollback:~n~p~n",
+                        [SetName, GroupType, Category, DDocId, PartId, Error]),
+                    AccRollbacks2 = AccRollbacks
                 end,
                 {AccCount, AccSeqs, AccVersions, AccRollbacks2}
             end
@@ -1817,6 +1822,10 @@ merge_snapshots([snapshot_marker | KVs], _MultipleSnapshots, Acc) ->
     merge_snapshots(KVs, true, Acc);
 merge_snapshots([{part_versions, _} = PartVersions | KVs], MultipleSnapshots, Acc) ->
     merge_snapshots(KVs, MultipleSnapshots, [PartVersions | Acc]);
+merge_snapshots([{advance_seq_num, _} = AdvanceSeqNum | KVs], MultipleSnapshots, Acc) ->
+    merge_snapshots(KVs, MultipleSnapshots, [AdvanceSeqNum | Acc]);
+merge_snapshots([{system_event, _} = SystemEvent | KVs], MultipleSnapshots, Acc) ->
+    merge_snapshots(KVs, MultipleSnapshots, [SystemEvent | Acc]);
 merge_snapshots([KV | KVs], true, Acc0) ->
     {_Seq, DocId, _PartId, _QueryResults} = KV,
     Acc = lists:keystore(DocId, 2, Acc0, KV),
