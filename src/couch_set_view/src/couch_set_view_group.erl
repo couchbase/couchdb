@@ -1461,7 +1461,7 @@ handle_info({all_seqs, nil, StatsResponse}, State) ->
             State;
         false ->
             CurSeqs = indexable_partition_seqs(State, Seqs2),
-            case CurSeqs > ?set_seqs(State#state.group) of
+            case has_missing_changes(CurSeqs, ?set_seqs(State#state.group)) of
             true ->
                 do_start_updater(State, CurSeqs, []);
             false ->
@@ -1589,10 +1589,15 @@ reply_with_group(Group, ReplicaPartitions, WaitList) ->
     WaitList2.
 
 
+-spec has_missing_changes(partition_seqs(), partition_seqs()) -> boolean().
+has_missing_changes(WantedSeqs, IndexedSeqs) ->
+    couch_set_view_util:missing_changes_count(WantedSeqs, IndexedSeqs) > 0.
+
+
 -spec maybe_reply_with_group(#waiter{}, #set_view_group{}, partition_seqs(), bitmask()) -> boolean().
 maybe_reply_with_group(Waiter, Group, GroupSeqs, ActiveReplicasBitmask) ->
     #waiter{from = {Pid, _} = From, seqs = ClientSeqs} = Waiter,
-    case (ClientSeqs == []) orelse (GroupSeqs >= ClientSeqs) of
+    case not has_missing_changes(ClientSeqs, GroupSeqs) of
     true ->
         couch_ref_counter:add(Group#set_view_group.ref_counter, Pid),
         gen_server:reply(From, {ok, Group, ActiveReplicasBitmask}),
@@ -3062,7 +3067,7 @@ start_updater_after_initial_build(State) ->
     Partitions = group_partitions(Group),
     {ok, Seqs} = get_seqs(State, Partitions),
     CurSeqs = indexable_partition_seqs(State, Seqs),
-    case CurSeqs > ?set_seqs(Group) of
+    case has_missing_changes(CurSeqs, ?set_seqs(Group)) of
     true ->
         do_start_updater(State, CurSeqs, []);
     false ->
@@ -3102,7 +3107,7 @@ start_updater(#state{updater_pid = nil, updater_state = not_running} = State, Op
         {ok, Seqs} = get_seqs(State, Partitions)
     end,
     CurSeqs = indexable_partition_seqs(State, Seqs),
-    case CurSeqs > ?set_seqs(Group) of
+    case has_missing_changes(CurSeqs, ?set_seqs(Group)) of
     true ->
         do_start_updater(State, CurSeqs, Options2);
     false ->
@@ -4165,7 +4170,7 @@ get_seqs(State, Partitions) ->
                    ?group_id(State), Error]),
         SeqsCache = erlang:get(seqs_cache),
         Seqs = SeqsCache#seqs_cache.seqs,
-        couch_set_view_util:filter_seqs(Partitions, Seqs)
+        {ok, couch_set_view_util:filter_seqs(Partitions, Seqs)}
     end.
 
 
